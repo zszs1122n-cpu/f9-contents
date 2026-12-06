@@ -2,7 +2,9 @@ name: 컨텐츠 목록 갱신
 
 on:
   schedule:
-    - cron: "0 18 * * *"   # 매일 03:00 (한국 시간) = 18:00 UTC
+    # 정각 대기열을 피하고, 첫 예약이 지연되거나 누락되면 오전에 다시 갱신
+    - cron: "17 18 * * *"  # 매일 03:17 (한국 시간)
+    - cron: "47 0 * * *"   # 매일 09:47 (한국 시간)
   workflow_dispatch:       # Actions 탭에서 'Run workflow'로 바로 실행
   push:
     branches: [main]

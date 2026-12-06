@@ -12,13 +12,13 @@
 
 ## 자동 갱신
 
-`.github/workflows/update.yml`이 매일 03:00(한국 시간)에 실행됩니다.
+`.github/workflows/update.yml`은 매일 한국 시간 03:17과 09:47에 갱신을 예약합니다. 오전 예약은 첫 실행이 지연되거나 누락됐을 때도 새 자료를 반영하기 위한 것입니다.
 
 1. `python build.py`로 캘린더와 갤러리 자료탭 새 글을 받아 `site/index.html`을 만듭니다. 외부 패키지는 필요 없습니다.
 2. 내용이 바뀐 날에는 `.cache/`(프롬 짧은 링크 캐시, 갤러리 글 목록, 썸네일, 마지막 갱신 정보)를 커밋합니다. 이 커밋 덕분에 GitHub의 예약 실행이 60일 비활성으로 멈추지 않습니다.
 3. `site/`를 GitHub Pages에 배포합니다.
 
-Actions 탭의 **Run workflow**로 바로 갱신할 수도 있습니다. GitHub의 예약 실행은 몇 분에서 수십 분 늦게 시작될 수 있습니다.
+Actions 탭의 **Run workflow**로 바로 갱신할 수도 있습니다. GitHub Actions의 대기열 상황에 따라 예약 실행이 지연되거나 누락될 수 있습니다.
 
 ## 2022년 이전·방송 출연 목록 (archive)
 
