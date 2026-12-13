@@ -4,6 +4,7 @@
 - 링크가 하나도 없는 일정(오프라인 행사 등)은 제외한다.
 - 캘린더는 2022년부터라서, 그 이전 컨텐츠와 TV·라디오 출연은 archive/archive.json(archive/collect.py가 만듦)에서 합친다.
 - 멤버 인스타·스토리, 공식 X, 학교·방송사 인스타 같은 사진 글은 디시 프로미스나인 갤러리 자료탭에서 합친다(gallery.py).
+- 캘린더에 아직 입력되지 않은 영상은 유튜브 채널과 갤러리 글의 링크에서 직접 찾아 넣는다(direct.py). 캘린더에 올라오면 캘린더 것을 쓴다.
 - 유튜브가 아닌 링크는 대표 이미지를 받아 작게 줄여 .cache/thumbs/ 에 두고 site/thumbs/ 로 함께 올린다(Pillow 필요).
 - 결과는 site/index.html (데이터가 내장되어 있어 더블클릭으로도 열림). GitHub Actions가 30분마다 이걸 GitHub Pages에 올린다.
 - .cache/ 에는 프롬 짧은 링크 → 영상 번호 캐시, 썸네일, 마지막 빌드 정보가 남는다(저장소에 함께 커밋).
@@ -25,6 +26,7 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import direct
 import gallery
 
 CAL_ID = "c04c6ea6c1d803550616182c4ef41f596fc5fbe4d5b51d2294b2003c3c14b1ce@group.calendar.google.com"
@@ -187,8 +189,13 @@ def merge_archive(events):
 
 
 def merge_gallery(events):
-    """갤러리 자료탭의 사진 글을 목록에 합친다(새 글만 받아 .cache/gallery-posts.json에 쌓음)."""
-    out = events + gallery.events(gallery.update())
+    """갤러리 자료탭의 사진 글과, 캘린더에 아직 없는 새 영상(direct.py)을 목록에 합친다."""
+    posts = gallery.update()
+    out = events + gallery.events(posts)
+    try:
+        out = direct.merge(out, direct.update(posts), posts, platform)
+    except Exception as err:  # 유튜브·디시 화면이 바뀌어 여기가 고장 나도 캘린더 갱신은 멈추지 않게
+        print(f"::warning::직접 수집에 실패해 캘린더와 사진 글만 씀 ({type(err).__name__}: {err})")
     out.sort(key=lambda e: (e["d"], e["s"], [l["u"] for l in e["l"]]), reverse=True)
     return out
 
@@ -352,7 +359,7 @@ def attach_thumbs(events):
 
 
 def fetch_calendar(tries=5):
-    """캘린더를 받는다. 잠깐의 오류나 잘린 응답이면 다시 받고, 끝내 안 되면 멈춘다(지난 목록이 그대로 남음)."""
+    """캘린더를 받는다. 잠깐의 오류나 잘린 응답이면 다시 받고, 끝내 안 되면 None."""
     for n in range(1, tries + 1):
         try:
             with urllib.request.urlopen(ICS_URL, timeout=60) as r:
@@ -365,14 +372,30 @@ def fetch_calendar(tries=5):
         print(f"캘린더를 못 받음 {n}/{tries} ({err})")
         if n < tries:
             time.sleep(10 * n)
-    raise SystemExit("캘린더를 받지 못해 이번 갱신은 건너뜀")
+    return None
+
+
+def calendar_events():
+    """(캘린더 일정, 새로 받았는지). 못 받으면 마지막으로 받은 일정을 써서 유튜브·갤러리 새 글은 계속 갱신되게 한다."""
+    cache_file = CACHE / "calendar.json"
+    ics = fetch_calendar()
+    if ics:
+        events = parse(ics)
+        # 한 줄에 일정 하나 → 바뀐 일정만 커밋 차이로 남는다
+        cache_file.write_text("[\n" + ",\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n]\n", encoding="utf-8")
+        return events, True
+    print("::warning::캘린더를 받지 못해 마지막으로 받은 일정을 씀")
+    try:
+        return json.loads(cache_file.read_text(encoding="utf-8")), False
+    except (OSError, ValueError):
+        raise SystemExit("저장된 캘린더도 없어 이번 갱신은 건너뜀")
 
 
 def main():
     print("캘린더 받는 중…")
-    events = parse(fetch_calendar())
     CACHE.mkdir(exist_ok=True)
     SITE.mkdir(exist_ok=True)
+    events, calendar_ok = calendar_events()
     resolve_fromm(events)
     events = merge_archive(events)
     events = merge_gallery(events)
@@ -380,7 +403,8 @@ def main():
     template = (HERE / "template.html").read_text(encoding="utf-8")
     data = json.dumps(events, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     out = template.replace("/*__DATA__*/[]", data).replace(
-        "__UPDATED__", datetime.now(KST).strftime("%Y-%m-%d %H:%M"))
+        "__UPDATED__", datetime.now(KST).strftime("%Y-%m-%d %H:%M")).replace(
+        "__NOTE__", "" if calendar_ok else " (캘린더 접속 실패 · 유튜브·갤러리만 새로 받음)")
     (SITE / "index.html").write_text(out, encoding="utf-8")
     print(f"완료: 컨텐츠 {len(events)}개 → site/index.html")
 

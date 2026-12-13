@@ -4,7 +4,7 @@
 - build.py가 실행될 때마다 새 글만 받는다(첫 페이지부터, 이미 아는 글만 있는 페이지가 나올 때까지).
 - python gallery.py      처음 한 번(또는 가끔) 자료탭 전체를 받는다. 중간에 끊겨도 다시 실행하면 이어서 받는다.
 받은 글 목록(번호·작성일·제목)은 .cache/gallery-posts.json에 모아 두고 저장소에 함께 커밋한다.
-영상·쇼츠·릴스는 캘린더에 이미 있으니 넣지 않고, 일정·티켓 안내 같은 공지 글도 뺀다.
+영상·쇼츠·릴스는 사진 항목으로 넣지 않고(글 안의 링크는 direct.py가 꺼내 넣음), 일정·티켓 안내 같은 공지 글도 뺀다.
 """
 import html
 import http.client
@@ -165,14 +165,18 @@ def content_date(title, posted):
     return posted_d.isoformat()
 
 
+def clean_title(title):
+    """제목 앞의 날짜(YYMMDD)를 뗀다."""
+    return re.sub(r"^\s*(?:\d{6}\s+)+", "", title).strip() or title
+
+
 def events(posts):
     """목록에 넣을 일정들. 링크 플랫폼은 'gallery'."""
     out = []
     for no, (posted, title, kind) in posts.items():
         if not is_photo(title, kind):
             continue
-        name = re.sub(r"^\s*(?:\d{6}\s+)+", "", title).strip() or title
-        e = {"d": content_date(title, posted), "s": name, "n": "",
+        e = {"d": content_date(title, posted), "s": clean_title(title), "n": "",
              "l": [{"u": VIEW_URL.format(no), "t": "자료 보기", "p": "gallery"}]}
         mem = members_of(title)
         if mem:
