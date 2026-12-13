@@ -2,9 +2,10 @@ name: 컨텐츠 목록 갱신
 
 on:
   schedule:
-    # 정각 대기열을 피하고, 첫 예약이 지연되거나 누락되면 오전에 다시 갱신
-    - cron: "17 18 * * *"  # 매일 03:17 (한국 시간)
-    - cron: "47 0 * * *"   # 매일 09:47 (한국 시간)
+    # 30분마다. GitHub는 예약을 10시간 넘게 늦게 실행하기도 해서 '몇 시에 한 번'으로는
+    # 캘린더 입력(주로 밤 11시~새벽 1시) 직전에 돌아 하루 이상 늦을 수 있다.
+    # 자주 걸어 두면 각각이 늦거나 몇 번 빠져도 그 시점의 최신 캘린더로 갱신된다.
+    - cron: "11,41 * * * *"
   workflow_dispatch:       # Actions 탭에서 'Run workflow'로 바로 실행
   push:
     branches: [main]
@@ -21,13 +22,17 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main            # 대기하다 늦게 시작해도 예약 시점이 아닌 지금의 main으로
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: 썸네일 줄이기용 Pillow 설치
         run: pip install pillow
+        continue-on-error: true   # 실패해도 썸네일만 건너뛰고 목록은 갱신
       - name: 캘린더 받아 목록 만들기
         run: python build.py
       - name: 캐시·갱신 기록 저장 (바뀐 날만 커밋)
@@ -35,7 +40,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .cache
-          git diff --cached --quiet || { git commit -m "컨텐츠 목록 자동 갱신"; git push; }
+          git diff --cached --quiet && exit 0
+          git commit -q -m "컨텐츠 목록 자동 갱신"
+          # 그 사이 main에 다른 커밋이 올라왔으면 그 위에 다시 얹는다.
+          for i in 1 2 3; do
+            git push && exit 0
+            git pull --rebase || git rebase --abort || true
+            sleep 5
+          done
+          # 캐시는 다음 갱신 때 다시 만들어지므로, 저장에 실패해도 페이지는 올린다.
+          echo "::warning::캐시 저장(push)에 실패함"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -44,6 +58,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

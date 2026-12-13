@@ -1,12 +1,13 @@
 """디시인사이드 프로미스나인 마이너 갤러리 '자료' 말머리 글 중 SNS 사진 글(멤버 인스타·스토리, 공식 X, 학교·방송사 인스타 등)을 목록에 넣는다.
 
 사용법
-- build.py가 매일 새 글만 받는다(첫 페이지부터, 이미 아는 글만 있는 페이지가 나올 때까지).
+- build.py가 실행될 때마다 새 글만 받는다(첫 페이지부터, 이미 아는 글만 있는 페이지가 나올 때까지).
 - python gallery.py      처음 한 번(또는 가끔) 자료탭 전체를 받는다. 중간에 끊겨도 다시 실행하면 이어서 받는다.
 받은 글 목록(번호·작성일·제목)은 .cache/gallery-posts.json에 모아 두고 저장소에 함께 커밋한다.
 영상·쇼츠·릴스는 캘린더에 이미 있으니 넣지 않고, 일정·티켓 안내 같은 공지 글도 뺀다.
 """
 import html
+import http.client
 import json
 import re
 import sys
@@ -99,7 +100,7 @@ def update(max_pages=40):
             if page > 1 and not new:
                 break
             time.sleep(0.5)
-    except OSError as err:
+    except (OSError, http.client.HTTPException) as err:
         print(f"갤러리 자료탭을 못 받음 ({err}) — 저장된 목록만 씀")
     save(state)
     if added:

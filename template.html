@@ -29,6 +29,7 @@ a{color:inherit;text-decoration:none}
 header{padding:28px 0 8px}
 h1{margin:0;font-size:24px;letter-spacing:-.02em}
 .sub{color:var(--muted);font-size:13px;margin-top:4px}
+#stale{color:var(--yt)}
 .controls{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:12px 0 10px;border-bottom:1px solid var(--line)}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
 .row:first-child{margin-top:0}
@@ -89,7 +90,7 @@ input[type=search]{flex:1;min-width:0}
 <div class="wrap">
   <header>
     <h1>프로미스나인 컨텐츠 목록</h1>
-    <div class="sub">f9_video_calendar 기준 · 2022년 이전과 TV·라디오 출연은 나무위키·프롬피디아 참고 · 인스타·스토리 등 사진은 프로미스나인 갤러리 자료탭 · 오프라인 일정 제외 · 업데이트 __UPDATED__</div>
+    <div class="sub">f9_video_calendar 기준 · 2022년 이전과 TV·라디오 출연은 나무위키·프롬피디아 참고 · 인스타·스토리 등 사진은 프로미스나인 갤러리 자료탭 · 오프라인 일정 제외 · 업데이트 <span id="updated">__UPDATED__</span><b id="stale" hidden></b></div>
     <details class="transfer"><summary>시청 기록은 이 기기 브라우저에 저장돼요 · 다른 기기로 옮기기</summary>
       <p id="transfer-msg">이 기기에서 '내 기록 복사'를 누르고, 다른 기기의 이 칸에 붙여넣은 뒤 '붙여넣은 기록 합치기'를 누르세요.</p>
       <textarea id="transfer" rows="2" placeholder="F9W1:..." spellcheck="false"></textarea>
@@ -136,6 +137,15 @@ try {
 const MEMBERS = ["새롬","하영","규리","지원","지선","서연","채영","나경","지헌"];
 const DOW = ["일","월","화","수","목","금","토"];
 const today = new Date(Date.now() + 9*3600e3).toISOString().slice(0,10);
+
+// 자동 갱신이 오래 멈추면 바로 알 수 있게 표시한다
+(function showStale(){
+  const at = Date.parse(document.getElementById("updated").textContent.replace(" ", "T") + ":00+09:00");
+  const hours = Math.floor((Date.now() - at) / 3600e3), el = document.getElementById("stale");
+  el.hidden = !(hours >= 12);
+  el.textContent = ` · ${hours}시간째 갱신이 안 됐어요. 새로고침해 보세요`;
+  setTimeout(showStale, 600e3);
+})();
 
 const st = { q:"", year:"", pf:"all", seen:"", mem:new Set(), asc:false };
 try {

@@ -5,12 +5,13 @@
 - 캘린더는 2022년부터라서, 그 이전 컨텐츠와 TV·라디오 출연은 archive/archive.json(archive/collect.py가 만듦)에서 합친다.
 - 멤버 인스타·스토리, 공식 X, 학교·방송사 인스타 같은 사진 글은 디시 프로미스나인 갤러리 자료탭에서 합친다(gallery.py).
 - 유튜브가 아닌 링크는 대표 이미지를 받아 작게 줄여 .cache/thumbs/ 에 두고 site/thumbs/ 로 함께 올린다(Pillow 필요).
-- 결과는 site/index.html (데이터가 내장되어 있어 더블클릭으로도 열림). GitHub Actions가 매일 이걸 GitHub Pages에 올린다.
+- 결과는 site/index.html (데이터가 내장되어 있어 더블클릭으로도 열림). GitHub Actions가 30분마다 이걸 GitHub Pages에 올린다.
 - .cache/ 에는 프롬 짧은 링크 → 영상 번호 캐시, 썸네일, 마지막 빌드 정보가 남는다(저장소에 함께 커밋).
 """
 import concurrent.futures as cf
 import hashlib
 import html
+import http.client
 import io
 import json
 import os
@@ -93,6 +94,8 @@ def parse(ics):
         note = html.unescape(re.sub(r"<[^>]+>", " ", note))
         note = re.sub(r"\s+", " ", note).strip()
         d = props.get("DTSTART", "")[:8]
+        if not re.fullmatch(r"\d{8}", d):
+            continue  # 날짜가 깨진 일정 하나 때문에 전체 갱신이 멈추지 않게
         seen, items = set(), []
         for url, text in links:
             if url in seen:
@@ -137,9 +140,11 @@ def resolve_fromm(events):
                     known[l["u"]] = None
                 except urllib.error.HTTPError as err:
                     target = urllib.parse.unquote(urllib.parse.unquote(err.headers.get("Location", "")))
+                    if not target and err.code not in (404, 410):
+                        continue  # 서버가 잠시 이상함 → '영상 없음'으로 굳히지 않고 다음 빌드 때 다시
                     m = re.search(r"/media/(\d+)", target)
                     known[l["u"]] = m.group(1) if m else None
-                except OSError:
+                except (OSError, http.client.HTTPException):
                     continue  # 다음 빌드 때 다시 시도
             if known.get(l["u"]):
                 l["f"] = known[l["u"]]
@@ -191,7 +196,9 @@ def merge_gallery(events):
 THUMBS = CACHE / "thumbs"
 GALLERY_THUMBS_SINCE = "2025-01-01"  # 갤러리 글은 이 날 이후 것만 썸네일을 만든다(글마다 페이지를 받아야 해서)
 # 디시는 빨리 많이 받으면 한동안 빈 응답만 준다 → 한 번에 하나씩 천천히, 한 번 빌드에 최신 글부터 이만큼만
-GALLERY_THUMBS_PER_RUN = int(os.environ.get("GALLERY_THUMBS_PER_RUN", "300"))
+GALLERY_THUMBS_PER_RUN = int(os.environ.get("GALLERY_THUMBS_PER_RUN", "60"))
+THUMB_RETRIES_PER_RUN = 20  # 예전에 못 받은 썸네일은 한 번에 이만큼만 다시 시도
+THUMB_SECONDS = int(os.environ.get("THUMB_SECONDS", "240"))  # 썸네일에 쓰는 최대 시간. 넘으면 나머지는 다음 빌드에(목록 갱신이 먼저)
 DC_SLOTS = threading.Semaphore(1)
 dc_blocked = threading.Event()
 
@@ -287,10 +294,14 @@ def attach_thumbs(events):
             return not (THUMBS / v).exists()
         return v is None or (today - date.fromisoformat(v["miss"])).days >= 30
 
-    todo = [k for k in links if due(k) and links[k]["p"] != "gallery"]
+    fresh = [k for k in links if due(k) and not isinstance(known.get(k), dict)]
+    todo = [k for k in fresh if links[k]["p"] != "gallery"]
     # 갤러리 글은 최신 글부터 GALLERY_THUMBS_PER_RUN개만 (나머지는 다음 빌드에)
-    todo += sorted((k for k in links if due(k) and links[k]["p"] == "gallery"),
+    todo += sorted((k for k in fresh if links[k]["p"] == "gallery"),
                    key=lambda k: int(k.rsplit("no=", 1)[-1]), reverse=True)[:GALLERY_THUMBS_PER_RUN]
+    # 예전에 못 받은 것은 오래된 시도부터 조금씩
+    todo += sorted((k for k in links if due(k) and isinstance(known.get(k), dict)),
+                   key=lambda k: (known[k]["miss"], k))[:THUMB_RETRIES_PER_RUN]
     try:
         import PIL  # noqa: F401
     except ImportError:
@@ -298,9 +309,12 @@ def attach_thumbs(events):
         todo = []
     if todo:
         print(f"썸네일 {len(todo)}개 받는 중…")
+    deadline = time.monotonic() + THUMB_SECONDS
 
     def one(k):
         name = hashlib.sha1(k.encode("utf-8")).hexdigest()[:16] + ".jpg"
+        if time.monotonic() > deadline:
+            return k, "retry"
         try:
             return k, name if make_thumb(links[k], THUMBS / name) else None
         except DcBlocked:
@@ -337,11 +351,26 @@ def attach_thumbs(events):
     print(f"썸네일 {len(used)}개")
 
 
+def fetch_calendar(tries=5):
+    """캘린더를 받는다. 잠깐의 오류나 잘린 응답이면 다시 받고, 끝내 안 되면 멈춘다(지난 목록이 그대로 남음)."""
+    for n in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(ICS_URL, timeout=60) as r:
+                ics = r.read().decode("utf-8", "replace").replace("\ufffd", "")  # 원본 캘린더에 섞인 깨진 글자 제거
+            if "BEGIN:VEVENT" in ics and ics.rstrip().endswith("END:VCALENDAR"):
+                return ics
+            err = "내용이 비었거나 잘림"
+        except (OSError, http.client.HTTPException) as e:
+            err = e
+        print(f"캘린더를 못 받음 {n}/{tries} ({err})")
+        if n < tries:
+            time.sleep(10 * n)
+    raise SystemExit("캘린더를 받지 못해 이번 갱신은 건너뜀")
+
+
 def main():
     print("캘린더 받는 중…")
-    with urllib.request.urlopen(ICS_URL, timeout=60) as r:
-        ics = r.read().decode("utf-8").replace("�", "")  # 원본 캘린더에 섞인 깨진 글자 제거
-    events = parse(ics)
+    events = parse(fetch_calendar())
     CACHE.mkdir(exist_ok=True)
     SITE.mkdir(exist_ok=True)
     resolve_fromm(events)
